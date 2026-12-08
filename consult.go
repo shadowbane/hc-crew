@@ -37,6 +37,13 @@ func cmdConsult(args []string) error {
 
 	msg := fmt.Sprintf("[crew checkpoint: %s]\n%s\n\nMain session transcript (JSONL, read the tail if you need context): %s\nReply with: %s advise <<'EOF'\n<your advice>\nEOF",
 		cp, q, transcriptPath(m.MainSession), selfPath())
+	// The advisor starts right after main, so an early consult can find it still booting.
+	for i := 0; i < 30; i++ {
+		if t := hcGet(m.AdvisorName); t.state == "live" && t.agent != "" {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 	if out, err := exec.Command("hc", "send", m.AdvisorName, msg).CombinedOutput(); err != nil {
 		return fmt.Errorf("could not reach advisor %s: %v: %s", m.AdvisorName, err, strings.TrimSpace(string(out)))
 	}

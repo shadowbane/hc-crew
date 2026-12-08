@@ -10,7 +10,7 @@ curl -fsSL https://raw.githubusercontent.com/shadowbane/hc-crew/main/install.sh 
 
 or with wget: `wget -qO- https://raw.githubusercontent.com/shadowbane/hc-crew/main/install.sh | sh`.
 
-It puts the binary in `~/.local/bin` (set `HC_CREW_BIN_DIR` to change that; `HC_CREW_VERSION=v0.1.0` pins a version). macOS and Linux, arm64 and amd64. Update later with `hc-crew update` (or run the same line again).
+It puts the binary in `~/.local/bin` (set `HC_CREW_BIN_DIR` to change that; `HC_CREW_VERSION=v0.1.0` pins a version). macOS and Linux, arm64 and amd64. `hc-crew start` and `hc-crew resume` keep it current: once a day they ask GitHub for the latest release, install it, and carry on with the new binary (`dash` and `ls` only say that one is out). Set `HC_CREW_NO_UPDATE=1` to turn that off. Update by hand with `hc-crew update` (or run the same line again).
 
 Needs:
 
@@ -43,6 +43,8 @@ Checkpoints: main runs `hc-crew consult plan|error|done "<question>"`, which sen
 Slow commands (test suites, builds) run in their own hc terminals (`hc run --bg --name crew-<id>-<x> -- <cmd>`, then `hc wait` and `hc read`), so main never sits in a blocked shell. The dashboard picks up test results from the `hc read`.
 
 When main or the advisor is blocked on a permission prompt or a question, the dashboard shows a red "needs you" banner.
+
+The advisor's terminal is a child of main's, so it ends whenever main does: `/exit`, closing main's tab, or `hc-crew stop`. `hc-crew stop ID` ends every `crew-<id>-*` terminal (helpers, then the advisor, then main) and keeps the crew's state for `hc-crew resume`.
 
 ## Commands
 

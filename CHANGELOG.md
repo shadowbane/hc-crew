@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+### Added
+
+- Auto-update. Once a day, `hc-crew start` and `hc-crew resume` check GitHub for a newer release, install it the way `hc-crew update` does, and run the same command again on the new binary. `hc-crew dash` and `hc-crew ls` only print a one-line notice. The check waits at most 2 seconds, and a failed check waits a day before it tries again. Set `HC_CREW_NO_UPDATE=1` to turn it off. Builds that aren't a plain `vX.Y.Z` release never update. Auto-update starts from this version: on 0.1.x, run `hc-crew update` once by hand.
+
+### Fixed
+
+- The advisor no longer outlives its crew. It used to run on its own, so leaving main with `/exit` or closing main's Herdr tab left the advisor (and its MCP servers) running for days. The advisor now starts after main, as main's child, and hc ends it when main ends. Crews started before this version keep their old advisor until they are stopped or resumed.
+- `hc-crew stop` ends every terminal of the crew: helpers main started as `crew-<id>-<x>`, then the advisor, then main. It used to end only main and the advisor, and it hid errors; now it prints them as warnings.
+- `hc-crew consult` waits up to 15 seconds for an advisor that is still starting, instead of failing.
+
 ## [0.1.10] - 2026-11-26
 
 ### Fixed
@@ -102,7 +114,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hc-crew version` and `hc-crew update`.
 - A one-line installer and updater (`install.sh`) for curl or wget, which verifies checksums. A tag-triggered release workflow builds macOS and Linux binaries for arm64 and amd64.
 
-[unreleased]: https://github.com/shadowbane/hc-crew/compare/v0.1.10...HEAD
+[unreleased]: https://github.com/shadowbane/hc-crew/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/shadowbane/hc-crew/compare/v0.1.10...v0.2.0
 [0.1.10]: https://github.com/shadowbane/hc-crew/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/shadowbane/hc-crew/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/shadowbane/hc-crew/compare/v0.1.7...v0.1.8

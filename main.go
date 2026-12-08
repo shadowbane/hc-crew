@@ -27,6 +27,8 @@ Usage:
   hc-crew stop ID                                end a crew's terminals (state is kept)
   hc-crew resume [--no-ui] ID                    restart a stopped crew on its saved sessions
   hc-crew update                                 install the latest release over this binary
+                                                 (start/resume do it on their own once a day;
+                                                 HC_CREW_NO_UPDATE=1 turns that off)
   hc-crew version                                print the version
 
 Used by the crew itself:
@@ -42,6 +44,12 @@ func main() {
 	}
 	var err error
 	args := os.Args[2:]
+	switch os.Args[1] {
+	case "start", "resume":
+		autoUpdate(true)
+	case "dash", "ls":
+		autoUpdate(false)
+	}
 	switch os.Args[1] {
 	case "start":
 		err = cmdStart(args)

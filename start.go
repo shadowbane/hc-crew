@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -159,20 +160,6 @@ func launch(m *Meta, mainResume, advResume bool, prompt string) error {
 		return []string{"env", "CREW_ID=" + m.ID, "CREW_ROLE=" + role, "HC_CREW_STATE=" + stateRoot(), claudeBin()}
 	}
 
-	// Advisor first, so it is ready before main's first consult.
-	adv := append(env("advisor"), "--model", m.AdvisorModel)
-	adv = append(adv, session(m.AdvisorSession, advResume)...)
-	adv = append(adv, "-n", m.AdvisorName,
-		// The advisor is never driven by hand, so keep it out of the user's
-		// Remote Control session list even when remoteControlAtStartup is on.
-		"--settings", `{"remoteControlAtStartup":false}`,
-		"--append-system-prompt", fmt.Sprintf(advisorPrompt, m.ID, bin),
-		"--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit,Agent,Task",
-		"--allowedTools", "Read,Grep,Glob,Bash("+bin+" advise:*)")
-	if err := hcRun(m, "advisor", adv); err != nil {
-		return fmt.Errorf("start advisor: %w", err)
-	}
-
 	effort := m.MainEffort
 	if effort == "" {
 		effort = "high"
@@ -188,9 +175,26 @@ func launch(m *Meta, mainResume, advResume bool, prompt string) error {
 	if prompt != "" {
 		main = append(main, prompt)
 	}
-	if err := hcRun(m, "main", main); err != nil {
+	// Main first, then the advisor as main's child: hc ends a child when its
+	// parent's program ends, so /exit in main or closing its tab ends the
+	// advisor too. cmdConsult waits for an advisor that is still booting.
+	if err := hcRun(m, "main", "", main); err != nil {
 		cmdStopQuiet(m)
 		return fmt.Errorf("start main: %w", err)
+	}
+
+	adv := append(env("advisor"), "--model", m.AdvisorModel)
+	adv = append(adv, session(m.AdvisorSession, advResume)...)
+	adv = append(adv, "-n", m.AdvisorName,
+		// The advisor is never driven by hand, so keep it out of the user's
+		// Remote Control session list even when remoteControlAtStartup is on.
+		"--settings", `{"remoteControlAtStartup":false}`,
+		"--append-system-prompt", fmt.Sprintf(advisorPrompt, m.ID, bin),
+		"--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit,Agent,Task",
+		"--allowedTools", "Read,Grep,Glob,Bash("+bin+" advise:*)")
+	if err := hcRun(m, "advisor", m.MainName, adv); err != nil {
+		cmdStopQuiet(m)
+		return fmt.Errorf("start advisor: %w", err)
 	}
 	return nil
 }
@@ -207,14 +211,20 @@ func openUI(m *Meta, noUI bool, tab string) error {
 	return runDash(m)
 }
 
-func hcRun(m *Meta, role string, argv []string) error {
+// hcRun starts a crew terminal in the background. parent is the terminal it
+// ends with ("" for none).
+func hcRun(m *Meta, role, parent string, argv []string) error {
 	name := m.MainName
 	if role == "advisor" {
 		name = m.AdvisorName
 	}
-	args := []string{"run", "--bg", "--no-parent", "--no-notify", "--json",
+	args := []string{"run", "--bg", "--no-parent"}
+	if parent != "" {
+		args = []string{"run", "--bg", "--parent", parent}
+	}
+	args = append(args, "--no-notify", "--json",
 		"--name", name, "--cwd", m.Cwd,
-		"--label", "crew=" + m.ID, "--label", "role=" + role, "--"}
+		"--label", "crew="+m.ID, "--label", "role="+role, "--")
 	out, err := exec.Command("hc", append(append(args, loginShell()...), argv...)...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
@@ -432,17 +442,96 @@ func cmdStop(args []string) error {
 		return err
 	}
 	saveTab(m) // so resume can give main's tab its title back
-	cmdStopQuiet(m)
-	fmt.Printf("crew %s stopped (state kept in %s)\n", m.ID, crewDir(m.ID))
+	fmt.Printf("crew %s stopping (state kept in %s)\n", m.ID, crewDir(m.ID))
+	errs := cmdStopQuiet(m)
+	for _, e := range errs {
+		fmt.Fprintln(os.Stderr, "warning:", e)
+	}
+	if len(errs) > 0 {
+		fmt.Printf("crew %s stopped with warnings: check hc ls for what is left\n", m.ID)
+		return nil
+	}
+	fmt.Printf("crew %s stopped\n", m.ID)
 	return nil
 }
 
-// cmdStopQuiet ends and removes only this crew's own terminals.
-func cmdStopQuiet(m *Meta) {
-	for _, n := range []string{m.MainName, m.AdvisorName} {
-		_ = exec.Command("hc", "kill", n).Run()
-		_ = exec.Command("hc", "rm", n).Run()
+// cmdStopQuiet ends and removes every terminal of this crew: main, the
+// advisor and the helpers main started with `hc run --name crew-<id>-...`.
+// Main goes last, because `hc-crew stop` may be running inside it.
+func cmdStopQuiet(m *Meta) []error {
+	var errs []error
+	var terms []crewTerm
+	if out, err := exec.Command("hc", "ls", "--all", "--json").Output(); err == nil {
+		terms, err = crewTerminals(out, m)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read hc ls: %v", err))
+		}
+	} else {
+		errs = append(errs, fmt.Errorf("hc ls: %v", err))
 	}
+	if terms == nil { // hc ls failed: fall back to the two names the crew knows
+		terms = []crewTerm{{name: m.AdvisorName, live: true}, {name: m.MainName, live: true}}
+	}
+	for _, t := range terms {
+		if t.live {
+			if out, err := exec.Command("hc", "kill", t.ref()).CombinedOutput(); err != nil {
+				errs = append(errs, fmt.Errorf("hc kill %s: %v: %s", t.name, err, strings.TrimSpace(string(out))))
+				continue
+			}
+		}
+		_ = exec.Command("hc", "rm", t.ref()).Run() // a terminal still ending can't be removed yet; resume clears it
+	}
+	return errs
+}
+
+// crewTerm is one of a crew's hc terminals.
+type crewTerm struct {
+	addr, name string
+	live       bool
+}
+
+// ref is how to name the terminal to hc: its address when known, because a
+// finished terminal and a live one can share a name.
+func (t crewTerm) ref() string {
+	if t.addr != "" {
+		return t.addr
+	}
+	return t.name
+}
+
+// crewTerminals picks this crew's terminals out of `hc ls --all --json` by
+// the crew-<id>- name prefix (hc ls leaves labels out, so they can't be used
+// here), in the order to end them: helpers, then the advisor, then main.
+func crewTerminals(lsJSON []byte, m *Meta) ([]crewTerm, error) {
+	var r struct {
+		Terminals []struct {
+			Address string `json:"address"`
+			Name    string `json:"name"`
+			State   string `json:"state"`
+		} `json:"terminals"`
+	}
+	if err := json.Unmarshal(lsJSON, &r); err != nil {
+		return nil, err
+	}
+	prefix := "crew-" + m.ID + "-"
+	rank := func(name string) int {
+		switch name {
+		case m.MainName:
+			return 2
+		case m.AdvisorName:
+			return 1
+		}
+		return 0
+	}
+	terms := []crewTerm{}
+	for _, t := range r.Terminals {
+		if !strings.HasPrefix(t.Name, prefix) {
+			continue
+		}
+		terms = append(terms, crewTerm{addr: t.Address, name: t.Name, live: t.State == "live"})
+	}
+	sort.SliceStable(terms, func(i, j int) bool { return rank(terms[i].name) < rank(terms[j].name) })
+	return terms, nil
 }
 
 func trunc(s string, n int) string {
