@@ -16,7 +16,7 @@ Needs:
 
 - [Claude Code](https://claude.com/claude-code) (`claude` on your PATH), logged in
 - `hc` (herdr-core) for the crew's terminals; the Herdr app is optional (without it the dashboard runs in your terminal)
-- Tools your Claude hooks and MCP servers need (`node`/`npx` and so on) on the PATH of a login shell. Crew terminals start through `$SHELL -l`, which reads `~/.zprofile` or `~/.bash_profile` but not `~/.zshrc`, so a node set up only in `~/.zshrc` (nvm, fnm, volta) is not seen there.
+- Tools your Claude hooks and MCP servers need (`node`/`npx` and so on) on your PATH. Crew terminals start through `$SHELL -l`, which reads `~/.zprofile` or `~/.bash_profile`, and then add the PATH of the shell you ran `hc-crew` in, so tools set up only in `~/.zshrc` are found too.
 - Access to the advisor model. The default is `claude-fable-5-2`; without Fable use `--advisor-model opus`
 
 From source: `go install github.com/shadowbane/hc-crew@latest`.
@@ -27,7 +27,7 @@ From source: `go install github.com/shadowbane/hc-crew@latest`.
 hc-crew start "Move the API to Rust. Done means: every test passes"
 ```
 
-Inside Herdr this gives the main session a tab and opens the dashboard to its right. Outside Herdr the dashboard runs in the current terminal (`hc attach crew-<id>-main` to drive main).
+Inside Herdr this gives the main session a tab and opens the dashboard to its right. Outside Herdr the dashboard runs in the current terminal; press `a` to open main's Claude console and `ctrl+\` to come back (or run `hc attach crew-<id>-main` in another terminal).
 
 ## What runs
 

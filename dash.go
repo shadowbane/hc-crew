@@ -3,6 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,7 +77,17 @@ type dashModel struct {
 	edits  int
 	tests  int
 	nudges int
+	note   string // why the last attach failed
 }
+
+// besideMain reports whether this dashboard is the pane hc-crew opened next to
+// main in Herdr. Attaching main there again would shrink it to this pane's size.
+func besideMain() bool { return slices.Contains(os.Args, besideMainArg) }
+
+const besideMainArg = "--beside-main"
+
+// attachedMsg arrives when the user leaves main's console again.
+type attachedMsg struct{ err error }
 
 func cmdDash(args []string) error {
 	var m *Meta
@@ -113,9 +126,19 @@ func (d *dashModel) Init() tea.Cmd { return tea.Batch(tick(), pollStatus(d.m)) }
 func (d *dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
+		d.note = ""
 		switch msg.String() {
 		case "q", "ctrl+c", "esc":
 			return d, tea.Quit
+		case "a":
+			if besideMain() {
+				return d, nil
+			}
+			return d, tea.ExecProcess(exec.Command("hc", "attach", d.m.MainName), func(err error) tea.Msg { return attachedMsg{err} })
+		}
+	case attachedMsg:
+		if msg.err != nil {
+			d.note = "hc attach " + d.m.MainName + ": " + msg.err.Error()
 		}
 	case tea.WindowSizeMsg:
 		d.w, d.h = msg.Width, msg.Height
@@ -522,7 +545,13 @@ func (d *dashModel) feedRow(ev Event, w int) string {
 }
 
 func (d *dashModel) footer(w int) string {
-	s := fmt.Sprintf("q quit · hc attach %s · hc-crew stop %s", d.m.MainName, d.m.ID)
+	if d.note != "" {
+		return fg(cRed).Render(trunc(d.note, w))
+	}
+	s := "q quit · hc-crew stop " + d.m.ID + " · hc attach " + d.m.MainName
+	if !besideMain() {
+		s = "a Claude (ctrl+\\ back) · " + s
+	}
 	return fg(cDim).Render(trunc(s, w))
 }
 

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-19
+
+### Added
+
+- In the dashboard, `a` opens main's Claude console in the same terminal and `ctrl+\` comes back. The dashboard pane next to main in Herdr doesn't have it. Outside Herdr, on a remote host for example, only the dashboard was shown and Claude had to be opened by hand with `hc attach`.
+
+### Fixed
+
+- The crew starts on machines that add `~/.local/bin` to PATH only in `~/.zshrc` or `~/.bashrc`. Crew terminals run through a login shell, which doesn't read those files, so `claude` wasn't found and main ended at once. Crew terminals now also get the PATH of the shell `hc-crew` was run in, after the login shell's own.
+- `hc-crew start` and `hc-crew resume` no longer report a crew as started when Claude ended right away. They stop, print what Claude's terminal said, leave no dead crew in `hc-crew ls` after a failed start, and check that `hc` and `claude` can be found before starting anything.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
@@ -114,7 +125,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hc-crew version` and `hc-crew update`.
 - A one-line installer and updater (`install.sh`) for curl or wget, which verifies checksums. A tag-triggered release workflow builds macOS and Linux binaries for arm64 and amd64.
 
-[unreleased]: https://github.com/shadowbane/hc-crew/compare/v0.2.0...HEAD
+[unreleased]: https://github.com/shadowbane/hc-crew/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/shadowbane/hc-crew/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/shadowbane/hc-crew/compare/v0.1.10...v0.2.0
 [0.1.10]: https://github.com/shadowbane/hc-crew/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/shadowbane/hc-crew/compare/v0.1.8...v0.1.9

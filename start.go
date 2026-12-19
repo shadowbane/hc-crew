@@ -77,6 +77,9 @@ func cmdStart(args []string) error {
 		return err
 	}
 
+	if err := checkTools(); err != nil {
+		return err
+	}
 	id := newID()
 	m := &Meta{
 		ID: id, Task: task, Cwd: abs, Created: time.Now(),
@@ -99,6 +102,7 @@ func cmdStart(args []string) error {
 	_ = appendEvent(id, Event{Kind: "task", Text: m.Task})
 
 	if err := launch(m, mainResume, false, task); err != nil {
+		_ = os.RemoveAll(crewDir(id)) // nothing ran, so don't leave a dead crew in hc-crew ls
 		return err
 	}
 	fmt.Printf("crew %s started\n  main:    hc attach %s\n  advisor: hc attach %s\n  dash:    hc-crew dash %s\n  stop:    hc-crew stop %s\n",
@@ -119,6 +123,9 @@ func cmdResume(args []string) error {
 	}
 	m, err := loadMeta(fs.Arg(0))
 	if err != nil {
+		return err
+	}
+	if err := checkTools(); err != nil {
 		return err
 	}
 	for _, n := range []string{m.MainName, m.AdvisorName} {
@@ -178,7 +185,11 @@ func launch(m *Meta, mainResume, advResume bool, prompt string) error {
 	// Main first, then the advisor as main's child: hc ends a child when its
 	// parent's program ends, so /exit in main or closing its tab ends the
 	// advisor too. cmdConsult waits for an advisor that is still booting.
-	if err := hcRun(m, "main", "", main); err != nil {
+	addr, err := hcRun(m, "main", "", main)
+	if err == nil {
+		err = waitUp(addr, 5*time.Second)
+	}
+	if err != nil {
 		cmdStopQuiet(m)
 		return fmt.Errorf("start main: %w", err)
 	}
@@ -192,7 +203,11 @@ func launch(m *Meta, mainResume, advResume bool, prompt string) error {
 		"--append-system-prompt", fmt.Sprintf(advisorPrompt, m.ID, bin),
 		"--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit,Agent,Task",
 		"--allowedTools", "Read,Grep,Glob,Bash("+bin+" advise:*)")
-	if err := hcRun(m, "advisor", m.MainName, adv); err != nil {
+	addr, err = hcRun(m, "advisor", m.MainName, adv)
+	if err == nil {
+		err = waitUp(addr, 2*time.Second)
+	}
+	if err != nil {
 		cmdStopQuiet(m)
 		return fmt.Errorf("start advisor: %w", err)
 	}
@@ -212,8 +227,8 @@ func openUI(m *Meta, noUI bool, tab string) error {
 }
 
 // hcRun starts a crew terminal in the background. parent is the terminal it
-// ends with ("" for none).
-func hcRun(m *Meta, role, parent string, argv []string) error {
+// ends with ("" for none). It returns the new terminal's address.
+func hcRun(m *Meta, role, parent string, argv []string) (string, error) {
 	name := m.MainName
 	if role == "advisor" {
 		name = m.AdvisorName
@@ -225,17 +240,30 @@ func hcRun(m *Meta, role, parent string, argv []string) error {
 	args = append(args, "--no-notify", "--json",
 		"--name", name, "--cwd", m.Cwd,
 		"--label", "crew="+m.ID, "--label", "role="+role, "--")
-	out, err := exec.Command("hc", append(append(args, loginShell()...), argv...)...).CombinedOutput()
+	cmd := exec.Command("hc", append(append(args, loginShell()...), argv...)...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)+stderr.String()))
 	}
-	return nil
+	var r struct {
+		Address string `json:"address"`
+	}
+	if json.Unmarshal(out, &r) != nil || r.Address == "" {
+		return name, nil
+	}
+	return r.Address, nil
 }
 
 // loginShell is the prefix that runs a crew terminal's command through the
 // user's login shell. hc starts commands with the environment its server
 // captured when it started, so PATH changes made since then (in ~/.zprofile,
 // say) were missing, and hooks or MCP servers that need npx failed.
+//
+// A login shell doesn't read ~/.zshrc or ~/.bashrc, where many machines add
+// ~/.local/bin, so the PATH hc-crew itself runs with is appended: it fills in
+// what the login files miss without changing which program wins.
 func loginShell() []string {
 	sh := os.Getenv("SHELL")
 	switch filepath.Base(sh) {
@@ -246,7 +274,43 @@ func loginShell() []string {
 			sh = "/bin/sh"
 		}
 	}
-	return []string{sh, "-lc", `exec "$@"`, "hc-crew"}
+	return []string{sh, "-lc", `if [ -n "$1" ]; then PATH="$PATH:$1"; export PATH; fi; shift; exec "$@"`,
+		"hc-crew", os.Getenv("PATH")}
+}
+
+// checkTools fails before anything starts when hc or claude can't be found.
+func checkTools() error {
+	if _, err := exec.LookPath("hc"); err != nil {
+		return errors.New("hc is not on your PATH")
+	}
+	bin := claudeBin()
+	if _, err := exec.LookPath(bin); err == nil {
+		return nil
+	}
+	// Not on our PATH, but the login shell the crew runs through may have it.
+	args := append(loginShell(), "sh", "-c", `command -v "$1"`, "sh", bin)
+	if exec.Command(args[0], args[1:]...).Run() == nil {
+		return nil
+	}
+	return fmt.Errorf("%s is not on your PATH, so the crew can't start: install Claude Code, or add its folder to PATH", bin)
+}
+
+// waitUp watches a terminal that was just started and reports an error when its
+// program has already ended. It returns as soon as Claude reports a status, or
+// after limit: only a terminal hc calls finished counts as failed. Pass the
+// address, because on resume an old finished terminal can have the same name.
+func waitUp(addr string, limit time.Duration) error {
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		t := hcGet(addr)
+		if t.agent != "" {
+			return nil
+		}
+		if t.found && t.state == "finished" {
+			out, _ := exec.Command("hc", "read", addr, "--lines", "15").CombinedOutput()
+			return fmt.Errorf("Claude ended right after it started:\n%s", strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
 }
 
 // writeSettings writes the Claude Code settings used only by this crew's main
@@ -313,7 +377,7 @@ func openInHerdr(m *Meta, bin, tab string) bool {
 				pane = p
 			}
 		}
-		split := []string{"do", "pane.split", "--direction", "right", "--argv", jsonArr(bin, "dash", m.ID)}
+		split := []string{"do", "pane.split", "--direction", "right", "--argv", jsonArr(bin, "dash", m.ID, besideMainArg)}
 		if pane != "" {
 			split = append(split, "--pane", pane)
 		}
