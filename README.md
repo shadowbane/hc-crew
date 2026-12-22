@@ -17,7 +17,7 @@ Needs:
 - [Claude Code](https://claude.com/claude-code) (`claude` on your PATH), logged in
 - `hc` (herdr-core) for the crew's terminals; the Herdr app is optional (without it the dashboard runs in your terminal)
 - Tools your Claude hooks and MCP servers need (`node`/`npx` and so on) on your PATH. Crew terminals start through `$SHELL -l`, which reads `~/.zprofile` or `~/.bash_profile`, and then add the PATH of the shell you ran `hc-crew` in, so tools set up only in `~/.zshrc` are found too.
-- Access to the advisor model. The default is `claude-fable-5-2`; without Fable use `--advisor-model opus`
+- Access to the advisor model. The default is `claude-fable-5-2`; without Fable use `--advisor-model opus`, or set it in the [config file](#models)
 
 From source: `go install github.com/shadowbane/hc-crew@latest`.
 
@@ -34,9 +34,9 @@ Inside Herdr this gives the main session a tab and opens the dashboard to its ri
 | Role | Where | How |
 |---|---|---|
 | Advisor (Fable 5.2) | hc terminal `crew-<id>-advisor` | read-only; answers at 3 checkpoints |
-| Main (Opus) | hc terminal `crew-<id>-main` | does the work; crew rules appended to its system prompt |
-| Checker (Sonnet) | subagent of main | runs tests, tries to break the change |
-| Swarm (Haiku) | subagents of main | bulk reading in parallel |
+| Main (Opus 5.6) | hc terminal `crew-<id>-main` | does the work; crew rules appended to its system prompt |
+| Checker (Sonnet 5.6) | subagent of main | runs tests, tries to break the change |
+| Swarm (Haiku 5.5) | subagents of main | bulk reading in parallel |
 
 Checkpoints: main runs `hc-crew consult plan|error|done "<question>"`, which sends the question to the advisor (`hc send`) and returns at once. The advisor answers with `hc-crew advise`, which arrives in main as a message ("Advisor: ..."). At plan and done, main waits for it with `hc wait <advisor>`, which also returns as soon as the message lands.
 
@@ -56,6 +56,24 @@ hc-crew update         hc-crew version
 ```
 
 The task is optional: without one, main starts idle and you type the first message yourself. Quote the task with single quotes. Inside double quotes your shell runs anything in backticks, so `` "look at `routes/api.php`" `` reaches main as "look at".
+
+## Models
+
+To change the defaults, create `~/.config/hc-crew/config.json` (or `$XDG_CONFIG_HOME/hc-crew/config.json`). These are the built-in values; leave out whatever you don't want to change:
+
+```json
+{
+  "main":    { "model": "claude-opus-5-6", "effort": "high" },
+  "advisor": { "model": "claude-fable-5-2" },
+  "checker": { "model": "claude-sonnet-5-6" },
+  "swarm":   { "model": "claude-haiku-5-5" }
+}
+```
+
+- `--main-model`, `--main-effort` and `--advisor-model` win over the file for one run.
+- The checker must be a Sonnet model and the swarm a Haiku model. Main starts them by the names `sonnet` and `haiku`, and hc-crew sets which version each name means, for main's session only.
+- A crew keeps the models it was started with, also after `hc-crew resume`.
+- A mistake in the file (a misspelled key, a bad effort) stops `hc-crew start` with an error.
 
 ## How the dashboard knows things
 

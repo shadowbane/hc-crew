@@ -26,6 +26,8 @@ type Meta struct {
 	MainModel      string    `json:"main_model"`
 	MainEffort     string    `json:"main_effort,omitempty"` // "" = high, for crews saved before 0.1.7
 	AdvisorModel   string    `json:"advisor_model"`
+	CheckerModel   string    `json:"checker_model,omitempty"` // "" = Claude Code's own choice, for crews saved before 0.3.0
+	SwarmModel     string    `json:"swarm_model,omitempty"`
 	FromSession    bool      `json:"from_session,omitempty"` // main continues a session the user started`
 }
 

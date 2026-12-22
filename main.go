@@ -31,6 +31,9 @@ Usage:
                                                  HC_CREW_NO_UPDATE=1 turns that off)
   hc-crew version                                print the version
 
+Models: --main-model, --main-effort and --advisor-model on start, or
+~/.config/hc-crew/config.json for every role (see the README).
+
 Used by the crew itself:
   hc-crew consult plan|error|done "<question>"   main asks the advisor, waits for the reply
   hc-crew advise "<answer>"                      advisor replies (or pipe the answer on stdin)

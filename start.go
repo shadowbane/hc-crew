@@ -45,11 +45,15 @@ EOF
 Then wait for the next consult.`
 
 func cmdStart(args []string) error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
 	fs := flag.NewFlagSet("start", flag.ContinueOnError)
 	cwd := fs.String("cwd", "", "working directory (default: current)")
-	mainModel := fs.String("main-model", "opus", "model for the main session")
-	mainEffort := fs.String("main-effort", "high", "effort for the main session (low, medium, high, xhigh, max)")
-	advModel := fs.String("advisor-model", "claude-fable-5-2", "model for the advisor")
+	mainModel := fs.String("main-model", cfg.Main.Model, "model for the main session")
+	mainEffort := fs.String("main-effort", cfg.Main.Effort, "effort for the main session (low, medium, high, xhigh, max)")
+	advModel := fs.String("advisor-model", cfg.Advisor.Model, "model for the advisor")
 	noUI := fs.Bool("no-ui", false, "start the crew without opening the dashboard")
 	from := fs.String("from", "", "continue this Claude session (id or unique prefix) as the crew's main")
 	if err := fs.Parse(args); err != nil {
@@ -86,6 +90,7 @@ func cmdStart(args []string) error {
 		MainName: "crew-" + id + "-main", AdvisorName: "crew-" + id + "-advisor",
 		MainSession: newUUID(), AdvisorSession: newUUID(),
 		MainModel: *mainModel, MainEffort: *mainEffort, AdvisorModel: *advModel,
+		CheckerModel: cfg.Checker.Model, SwarmModel: cfg.Swarm.Model,
 	}
 	mainResume := false
 	if src != nil {
@@ -151,7 +156,7 @@ func cmdResume(args []string) error {
 // session fresh or resumes it; prompt (if any) is sent as main's first message.
 func launch(m *Meta, mainResume, advResume bool, prompt string) error {
 	bin := selfPath()
-	settings, err := writeSettings(m.ID, bin)
+	settings, err := writeSettings(m, bin)
 	if err != nil {
 		return err
 	}
@@ -314,10 +319,13 @@ func waitUp(addr string, limit time.Duration) error {
 }
 
 // writeSettings writes the Claude Code settings used only by this crew's main
-// session: the logging hooks and permission to run consult.
-func writeSettings(id, bin string) (string, error) {
+// session: the subagent model versions, the logging hooks and permission to
+// run consult.
+func writeSettings(m *Meta, bin string) (string, error) {
+	id := m.ID
 	hook := []map[string]any{{"type": "command", "command": bin + " hook", "timeout": 10}}
 	s := map[string]any{
+		"env": aliasEnv(m),
 		"permissions": map[string]any{"allow": []string{"Bash(" + bin + " consult:*)",
 			"Bash(hc wait:*)", "Bash(hc read:*)", "Bash(hc kill crew-" + id + "-:*)", "Bash(hc rm crew-" + id + "-:*)"}},
 		"hooks": map[string]any{
@@ -433,7 +441,7 @@ func checkEffort(e string) error {
 	case "low", "medium", "high", "xhigh", "max":
 		return nil
 	}
-	return fmt.Errorf("--main-effort %q: use low, medium, high, xhigh or max", e)
+	return fmt.Errorf("main effort %q: use low, medium, high, xhigh or max", e)
 }
 
 func cmdLs() error {
